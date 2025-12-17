@@ -325,7 +325,7 @@ func (m *model) handlePrefixKey(key string) tea.Cmd {
 	case "q":
 		return tea.Quit
 	case "`":
-		// literal leader passthrough no-op for now
+		m.sendLiteralLeader()
 	}
 	return nil
 }
@@ -411,6 +411,14 @@ func (m *model) sendKeyToPane(msg tea.KeyMsg) bool {
 	}
 	_, _ = p.ptmx.Write(data)
 	return true
+}
+
+func (m *model) sendLiteralLeader() {
+	p := m.focusedPane()
+	if p == nil || p.ptmx == nil {
+		return
+	}
+	_, _ = p.ptmx.Write([]byte("`"))
 }
 
 func (m *model) moveFocus(dir string) {
