@@ -58,41 +58,40 @@ type theme struct {
 }
 
 func defaultTheme() theme {
+	blockBorder := lipgloss.Border{
+		Top:         "▀",
+		Bottom:      "▄",
+		Left:        "▌",
+		Right:       "▐",
+		TopLeft:     "▛",
+		TopRight:    "▜",
+		BottomLeft:  "▙",
+		BottomRight: "▟",
+	}
+
 	basePane := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#e6fcff")).
-		Background(lipgloss.Color("#041221")).
+		Background(lipgloss.Color("#02101f")).
+		Border(blockBorder).
+		BorderForeground(lipgloss.Color("#224969")).
 		Padding(0, 1)
 
 	return theme{
 		frame: lipgloss.NewStyle().
-			Border(lipgloss.Border{
-				Top:         "-",
-				Bottom:      "-",
-				Left:        "|",
-				Right:       "|",
-				TopLeft:     "+",
-				TopRight:    "+",
-				BottomLeft:  "+",
-				BottomRight: "+",
-			}).
+			Border(lipgloss.DoubleBorder()).
 			BorderForeground(lipgloss.Color("#5ef0ff")).
+			Background(lipgloss.Color("#010914")).
+			Margin(0, 1).
 			Padding(0, 1),
 		pane: basePane.Copy(),
 		paneFocus: basePane.Copy().
-			Border(lipgloss.Border{
-				Top:         "─",
-				Bottom:      "─",
-				Left:        "│",
-				Right:       "│",
-				TopLeft:     "╭",
-				TopRight:    "╮",
-				BottomLeft:  "╰",
-				BottomRight: "╯",
-			}).
-			BorderForeground(lipgloss.Color("#6df4c2")),
+			Border(lipgloss.DoubleBorder()).
+			BorderForeground(lipgloss.Color("#7df7d0")),
 		status: lipgloss.NewStyle().
-			Background(lipgloss.Color("#0a1f35")).
+			Background(lipgloss.Color("#0c2440")).
 			Foreground(lipgloss.Color("#9bf0ff")).
+			Border(blockBorder).
+			BorderForeground(lipgloss.Color("#1a4b73")).
 			Padding(0, 1),
 		statusKey: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#6df4c2")),
