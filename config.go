@@ -1,11 +1,13 @@
 package main
 
 type Config struct {
-	Leader string
+	Leader     string
+	Animations bool
 }
 
 func defaultConfig() Config {
 	return Config{
-		Leader: "`",
+		Leader:     "`",
+		Animations: true,
 	}
 }

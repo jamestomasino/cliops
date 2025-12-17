@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -117,17 +118,20 @@ type model struct {
 	paneIndex      map[string]*window
 	startupCmds    []tea.Cmd
 	cfg            Config
+	effects        effects
 }
 
 func newModel() *model {
 	t := defaultTheme()
+	cfg := defaultConfig()
 	m := &model{
 		theme:          t,
 		paneCounter:    1,
 		windowCounter:  1,
 		sessionCounter: 1,
 		paneIndex:      make(map[string]*window),
-		cfg:            defaultConfig(),
+		cfg:            cfg,
+		effects:        newEffects(cfg.Animations),
 	}
 
 	w, cmds := m.newWindow("main")
@@ -252,7 +256,11 @@ func (p *pane) setContent(text string) {
 }
 
 func (p *pane) append(text string) {
-	p.content += text
+	clean := p.sanitize(text)
+	if clean == "" {
+		return
+	}
+	p.content += clean
 	p.viewport.SetContent(p.content)
 }
 
@@ -290,6 +298,23 @@ func (p *pane) close() {
 	p.closed = true
 }
 
+var csiPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+
+func (p *pane) sanitize(s string) string {
+	// Handle clear screen (CSI 2J) by resetting content.
+	if strings.Contains(s, "\x1b[2J") {
+		p.content = ""
+		p.viewport.SetContent(p.content)
+	}
+	return csiPattern.ReplaceAllStringFunc(s, func(seq string) string {
+		if strings.HasSuffix(seq, "m") {
+			return seq // keep SGR color/style
+		}
+		// drop cursor movement/clear
+		return ""
+	})
+}
+
 func readPaneOutput(p *pane) tea.Cmd {
 	if p == nil || p.ptmx == nil {
 		return nil
@@ -317,11 +342,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.waitingPrefix {
 			m.waitingPrefix = false
 			cmd := m.handlePrefixKey(key)
+			m.effects.pulseStatus()
 			return m, cmd
 		}
 
 		if key == m.cfg.Leader {
 			m.waitingPrefix = true
+			m.effects.pulseStatus()
 			return m, nil
 		}
 		if m.sendKeyToPane(msg) {
@@ -351,6 +378,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) View() string {
+	m.effects.update()
 	if !m.ready {
 		return "booting retro-future shell..."
 	}
@@ -365,7 +393,7 @@ func (m *model) View() string {
 		return "no window"
 	}
 
-	mainView := renderNode(w.root, w.layout, w.focusedPaneID, m.theme)
+	mainView := renderNode(w.root, w.layout, w.focusedPaneID, m.theme, &m.effects)
 	status := m.statusView(bodyWidth)
 	body := lipgloss.JoinVertical(lipgloss.Left, mainView, status)
 	return m.theme.frame.Render(body)
@@ -396,7 +424,7 @@ func (m *model) statusView(width int) string {
 		m.theme.statusKey.Render("pane") + ":" + m.theme.statusValue.Render(focusedPane),
 		m.theme.statusKey.Render("mode") + ":" + m.theme.statusValue.Render(mode),
 	}
-	style := m.theme.status
+	style := m.effects.statusStyle(m.theme.status)
 	style = style.Width(width)
 	return style.Render(strings.Join(segments, "  "))
 }
@@ -461,6 +489,7 @@ func (m *model) createWindow() tea.Cmd {
 	w, cmds := m.newWindow(title)
 	s.windows = append(s.windows, w)
 	s.active = len(s.windows) - 1
+	m.effects.pulseFocus()
 	m.reflow()
 	return tea.Batch(cmds...)
 }
@@ -485,6 +514,7 @@ func (m *model) killWindow() {
 		idx = len(s.windows) - 1
 	}
 	s.active = idx
+	m.effects.pulseFocus()
 	m.reflow()
 }
 
@@ -492,6 +522,7 @@ func (m *model) createSession() tea.Cmd {
 	s, cmds := m.newSession()
 	m.sessions = append(m.sessions, s)
 	m.activeSession = len(m.sessions) - 1
+	m.effects.pulseFocus()
 	m.reflow()
 	return tea.Batch(cmds...)
 }
@@ -517,6 +548,7 @@ func (m *model) splitFocused(o orientation) tea.Cmd {
 	target.b = &node{kind: kindPane, pane: newPane}
 
 	w.focusedPaneID = newPane.id
+	m.effects.pulseFocus()
 	m.registerPane(w, newPane)
 	m.reflow()
 	return readCmd
@@ -556,6 +588,7 @@ func (m *model) killFocused() {
 			w.focusedPaneID = panes[0].id
 		}
 	}
+	m.effects.pulseFocus()
 	m.reflow()
 }
 
@@ -610,7 +643,10 @@ func (m *model) moveFocus(dir string) {
 	}
 
 	if bestID != "" {
-		w.focusedPaneID = bestID
+		if w.focusedPaneID != bestID {
+			w.focusedPaneID = bestID
+			m.effects.pulseFocus()
+		}
 	}
 }
 
@@ -835,7 +871,7 @@ func maxZero(v int) int {
 	return v
 }
 
-func renderNode(n *node, layout map[string]rect, focusID string, t theme) string {
+func renderNode(n *node, layout map[string]rect, focusID string, t theme, fx *effects) string {
 	if n == nil {
 		return ""
 	}
@@ -847,6 +883,10 @@ func renderNode(n *node, layout map[string]rect, focusID string, t theme) string
 		if n.pane.id == focusID {
 			style = t.paneFocus
 		}
+		// Apply subtle focus pulse.
+		if fx != nil && n.pane.id == focusID {
+			style = fx.focusStyle(style)
+		}
 		frameW, frameH := style.GetFrameSize()
 		contentW := maxZero(dims.w - frameW)
 		contentH := maxZero(dims.h - frameH)
@@ -855,8 +895,8 @@ func renderNode(n *node, layout map[string]rect, focusID string, t theme) string
 	}
 
 	if n.kind == kindSplit {
-		left := renderNode(n.a, layout, focusID, t)
-		right := renderNode(n.b, layout, focusID, t)
+		left := renderNode(n.a, layout, focusID, t, fx)
+		right := renderNode(n.b, layout, focusID, t, fx)
 		if n.orientation == orientHorizontal {
 			return lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 		}
