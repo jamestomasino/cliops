@@ -74,18 +74,8 @@ func defaultTheme() theme {
 		status: lipgloss.NewStyle().
 			Background(lipgloss.Color("#040d18")).
 			Foreground(lipgloss.Color("#a6e7ff")).
-			Border(lipgloss.Border{
-				Top:         "─",
-				Bottom:      "",
-				Left:        "",
-				Right:       "",
-				TopLeft:     "┌",
-				TopRight:    "┐",
-				BottomLeft:  "",
-				BottomRight: "",
-			}).
-			BorderForeground(lipgloss.Color("#1f4d6f")).
-			Padding(0, 1),
+			Padding(0, 1).
+			Height(1),
 		statusKey: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#7df7d0")),
 		statusValue: lipgloss.NewStyle().
@@ -220,9 +210,7 @@ func (m *model) statusView(width int) string {
 		m.theme.statusKey.Render("mode") + ":" + m.theme.statusValue.Render(mode),
 	}
 	style := m.theme.status
-	if width > 0 {
-		style = style.Width(width)
-	}
+	style = style.Width(width)
 	return style.Render(strings.Join(segments, "  "))
 }
 
@@ -401,11 +389,8 @@ func (m *model) reflow() {
 func (m *model) bodySize() (int, int, int) {
 	frameW, frameH := m.theme.frame.GetFrameSize()
 	bodyWidth := m.width - frameW
-	statusHeight := lipgloss.Height(m.statusView(bodyWidth))
-	if statusHeight < 0 {
-		statusHeight = 0
-	}
-	w := m.width - frameW
+	statusHeight := 1 // status bar fixed to 1 line
+	w := bodyWidth
 	h := m.height - frameH - statusHeight
 	if w < 0 {
 		w = 0
