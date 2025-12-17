@@ -58,22 +58,11 @@ type theme struct {
 }
 
 func defaultTheme() theme {
-	statusBorder := lipgloss.Border{
-		Top:         "═",
-		Bottom:      "",
-		Left:        "",
-		Right:       "",
-		TopLeft:     "╞",
-		TopRight:    "╡",
-		BottomLeft:  "",
-		BottomRight: "",
-	}
-
 	basePane := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#c6f3ff")).
 		Background(lipgloss.Color("#050c14")).
 		Border(lipgloss.NormalBorder()).
-		BorderForeground(lipgloss.Color("#16344d")).
+		BorderForeground(lipgloss.Color("#133043")).
 		Padding(0, 1)
 
 	return theme{
@@ -81,16 +70,14 @@ func defaultTheme() theme {
 			Border(lipgloss.DoubleBorder()).
 			BorderForeground(lipgloss.Color("#4bd3ff")).
 			Background(lipgloss.Color("#00060c")).
-			Padding(0, 1),
+			Padding(0, 0),
 		pane: basePane.Copy(),
 		paneFocus: basePane.Copy().
-			Border(lipgloss.DoubleBorder()).
+			Border(lipgloss.ThickBorder()).
 			BorderForeground(lipgloss.Color("#9cf277")),
 		status: lipgloss.NewStyle().
 			Background(lipgloss.Color("#040d18")).
 			Foreground(lipgloss.Color("#a6e7ff")).
-			Border(statusBorder).
-			BorderForeground(lipgloss.Color("#1f4d6f")).
 			Padding(0, 1),
 		statusKey: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#7df7d0")),
