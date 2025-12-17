@@ -253,6 +253,7 @@ func defaultPaneContent(id string) string {
 func (p *pane) setContent(text string) {
 	p.content = text
 	p.viewport.SetContent(text)
+	p.viewport.GotoBottom()
 }
 
 func (p *pane) append(text string) {
@@ -262,6 +263,7 @@ func (p *pane) append(text string) {
 	}
 	p.content += clean
 	p.viewport.SetContent(p.content)
+	p.viewport.GotoBottom()
 }
 
 func (p *pane) launchShell() tea.Cmd {
@@ -717,6 +719,8 @@ func (m *model) reflow() {
 			contentH := maxZero(dims.h - frameH)
 			p.viewport.Width = contentW
 			p.viewport.Height = contentH
+			p.viewport.SetContent(p.content)
+			p.viewport.GotoBottom()
 			p.resizePTY(contentW, contentH)
 		}
 	}
@@ -891,6 +895,7 @@ func renderNode(n *node, layout map[string]rect, focusID string, t theme, fx *ef
 		contentW := maxZero(dims.w - frameW)
 		contentH := maxZero(dims.h - frameH)
 		style = style.Width(contentW).Height(contentH)
+		// viewport.View already trims to width/height; style wraps borders.
 		return style.Render(view)
 	}
 
