@@ -38,6 +38,16 @@ type rect struct {
 	h int
 }
 
+const (
+	attrReverse = 1 << iota
+	attrUnderline
+	attrBold
+	attrGfx
+	attrItalic
+	attrBlink
+	attrWrap
+)
+
 type pane struct {
 	id       string
 	title    string
@@ -331,15 +341,104 @@ func (p *pane) renderTerminal() string {
 	if p.term == nil {
 		return p.content
 	}
-	view := p.term.String()
-	if p.height <= 0 {
-		return view
+	cols, rows := p.term.Size()
+	maxRows := rows
+	if p.height > 0 && p.height < maxRows {
+		maxRows = p.height
 	}
-	lines := strings.Split(view, "\n")
-	if len(lines) > p.height {
-		lines = lines[len(lines)-p.height:]
+
+	var b strings.Builder
+	reset := "\x1b[0m"
+	prevFG, prevBG := vt10x.DefaultFG, vt10x.DefaultBG
+	var prevMode int16
+
+	startRow := 0
+	if rows > maxRows {
+		startRow = rows - maxRows
 	}
-	return strings.Join(lines, "\n")
+
+	for y := startRow; y < rows && y-startRow < maxRows; y++ {
+		prevFG, prevBG = vt10x.DefaultFG, vt10x.DefaultBG
+		prevMode = 0
+		for x := 0; x < cols; x++ {
+			g := p.term.Cell(x, y)
+			if g.FG != prevFG || g.BG != prevBG || g.Mode != prevMode {
+				b.WriteString(sgrForGlyph(g, prevFG, prevBG, prevMode))
+				prevFG, prevBG, prevMode = g.FG, g.BG, g.Mode
+			}
+			if g.Char == 0 {
+				b.WriteRune(' ')
+			} else {
+				b.WriteRune(g.Char)
+			}
+		}
+		b.WriteString(reset)
+		if y != rows-1 {
+			b.WriteRune('\n')
+		}
+	}
+
+	return b.String()
+}
+
+func sgrForGlyph(g vt10x.Glyph, prevFG, prevBG vt10x.Color, prevMode int16) string {
+	var codes []string
+
+	// reset when style changes from previous defaults
+	if g.Mode != prevMode && g.Mode == 0 && (prevMode != 0) {
+		codes = append(codes, "0")
+		prevFG, prevBG = vt10x.DefaultFG, vt10x.DefaultBG
+	}
+
+	if g.Mode != prevMode {
+		if g.Mode&attrBold != 0 {
+			codes = append(codes, "1")
+		}
+		if g.Mode&attrUnderline != 0 {
+			codes = append(codes, "4")
+		}
+		if g.Mode&attrItalic != 0 {
+			codes = append(codes, "3")
+		}
+		if g.Mode&attrReverse != 0 {
+			codes = append(codes, "7")
+		}
+		if g.Mode&attrBlink != 0 {
+			codes = append(codes, "5")
+		}
+	}
+
+	if g.FG != prevFG {
+		codes = append(codes, fgCode(g.FG))
+	}
+	if g.BG != prevBG {
+		codes = append(codes, bgCode(g.BG))
+	}
+
+	if len(codes) == 0 {
+		return ""
+	}
+	return "\x1b[" + strings.Join(codes, ";") + "m"
+}
+
+func fgCode(c vt10x.Color) string {
+	if c == vt10x.DefaultFG {
+		return "39"
+	}
+	if c.ANSI() {
+		return fmt.Sprintf("3%d", c)
+	}
+	return fmt.Sprintf("38;5;%d", c)
+}
+
+func bgCode(c vt10x.Color) string {
+	if c == vt10x.DefaultBG {
+		return "49"
+	}
+	if c.ANSI() {
+		return fmt.Sprintf("4%d", c)
+	}
+	return fmt.Sprintf("48;5;%d", c)
 }
 
 var csiPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
@@ -885,6 +984,8 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 		return []byte("\x1b[C")
 	case tea.KeyLeft:
 		return []byte("\x1b[D")
+	case tea.KeyEsc:
+		return []byte{0x1b}
 	case tea.KeyPgUp:
 		return []byte("\x1b[5~")
 	case tea.KeyPgDown:
