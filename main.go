@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 )
 
@@ -44,6 +45,8 @@ type pane struct {
 	cmd      *exec.Cmd
 	ptmx     *os.File
 	closed   bool
+	width    int
+	height   int
 }
 
 type paneOutputMsg struct {
@@ -252,8 +255,7 @@ func defaultPaneContent(id string) string {
 
 func (p *pane) setContent(text string) {
 	p.content = text
-	p.viewport.SetContent(text)
-	p.viewport.GotoBottom()
+	p.applyContent()
 }
 
 func (p *pane) append(text string) {
@@ -262,7 +264,21 @@ func (p *pane) append(text string) {
 		return
 	}
 	p.content += clean
-	p.viewport.SetContent(p.content)
+	p.applyContent()
+}
+
+func (p *pane) applyContent() {
+	if p.width > 0 {
+		p.viewport.Width = p.width
+	}
+	if p.height > 0 {
+		p.viewport.Height = p.height
+	}
+	if p.width > 0 {
+		p.viewport.SetContent(ansi.Wrap(p.content, p.width, ""))
+	} else {
+		p.viewport.SetContent(p.content)
+	}
 	p.viewport.GotoBottom()
 }
 
@@ -717,10 +733,9 @@ func (m *model) reflow() {
 			frameW, frameH := style.GetFrameSize()
 			contentW := maxZero(dims.w - frameW)
 			contentH := maxZero(dims.h - frameH)
-			p.viewport.Width = contentW
-			p.viewport.Height = contentH
-			p.viewport.SetContent(p.content)
-			p.viewport.GotoBottom()
+			p.width = contentW
+			p.height = contentH
+			p.applyContent()
 			p.resizePTY(contentW, contentH)
 		}
 	}
