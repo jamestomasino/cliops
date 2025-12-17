@@ -66,18 +66,25 @@ func defaultTheme() theme {
 		Padding(0, 1)
 
 	return theme{
-		frame: lipgloss.NewStyle().
-			Border(lipgloss.DoubleBorder()).
-			BorderForeground(lipgloss.Color("#4bd3ff")).
-			Background(lipgloss.Color("#00060c")).
-			Padding(0, 0),
-		pane: basePane.Copy(),
+		frame: lipgloss.NewStyle(), // no outer frame to avoid clipping on small viewports
+		pane:  basePane.Copy(),
 		paneFocus: basePane.Copy().
 			Border(lipgloss.ThickBorder()).
 			BorderForeground(lipgloss.Color("#9cf277")),
 		status: lipgloss.NewStyle().
 			Background(lipgloss.Color("#040d18")).
 			Foreground(lipgloss.Color("#a6e7ff")).
+			Border(lipgloss.Border{
+				Top:         "─",
+				Bottom:      "",
+				Left:        "",
+				Right:       "",
+				TopLeft:     "┌",
+				TopRight:    "┐",
+				BottomLeft:  "",
+				BottomRight: "",
+			}).
+			BorderForeground(lipgloss.Color("#1f4d6f")).
 			Padding(0, 1),
 		statusKey: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#7df7d0")),
