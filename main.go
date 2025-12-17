@@ -377,9 +377,13 @@ func (m *model) reflow() {
 	m.layout = layout
 
 	panes := collectPanes(m.root)
-	frameW, frameH := m.maxPaneFrame()
 	for _, p := range panes {
 		if dims, ok := layout[p.id]; ok {
+			style := m.theme.pane
+			if p.id == m.focusedPaneID {
+				style = m.theme.paneFocus
+			}
+			frameW, frameH := style.GetFrameSize()
 			p.viewport.Width = maxZero(dims.w - frameW)
 			p.viewport.Height = maxZero(dims.h - frameH)
 		}
@@ -399,18 +403,6 @@ func (m *model) bodySize() (int, int, int) {
 		h = 0
 	}
 	return w, h, statusHeight
-}
-
-func (m *model) maxPaneFrame() (int, int) {
-	w, h := m.theme.pane.GetFrameSize()
-	w2, h2 := m.theme.paneFocus.GetFrameSize()
-	if w2 > w {
-		w = w2
-	}
-	if h2 > h {
-		h = h2
-	}
-	return w, h
 }
 
 func findNode(n *node, paneID string) *node {
@@ -519,7 +511,11 @@ func renderNode(n *node, layout map[string]rect, focusID string, t theme) string
 		if n.pane.id == focusID {
 			style = t.paneFocus
 		}
-		return style.Width(dims.w).Height(dims.h).Render(view)
+		frameW, frameH := style.GetFrameSize()
+		contentW := maxZero(dims.w - frameW)
+		contentH := maxZero(dims.h - frameH)
+		style = style.Width(contentW).Height(contentH)
+		return style.Render(view)
 	}
 
 	if n.kind == kindSplit {
