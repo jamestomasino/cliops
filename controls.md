@@ -1,7 +1,7 @@
 Keybinding baseline derived from ~/.config/tmux/tmux.conf
 
 Leader
-- Prefix: backtick (`).
+- Prefix: backtick (`). Double-tap `` to emit a literal backtick once PTY input is wired.
 
 Session
 - Prefix + S: new session.
@@ -18,6 +18,7 @@ Panes
 - Focus: Prefix + h/j/k/l to move Left/Down/Up/Right.
 - Resize: Prefix + H/J/K/L to resize Left/Down/Up/Right by step (tmux uses 5).
 - Copy mode: Prefix + Enter (for future scrollback/copy features).
+- Quit cliops: Prefix + q.
 
 Buffers (optional later)
 - Prefix + b: list buffers.

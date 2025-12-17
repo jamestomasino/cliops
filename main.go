@@ -150,12 +150,14 @@ func defaultPaneContent(id string) string {
 		"cliops prototype",
 		"pane #" + id,
 		"",
-		"Controls (tmux-inspired):",
-		"  ` then | : split side-by-side",
-		"  ` then - : split stacked",
-		"  ` then h/j/k/l : move focus",
-		"  ` then H/J/K/L : resize 5%",
-		"  ` then x : close pane",
+		"Controls (tmux-inspired, leader is `):",
+		"  ` |   : split side-by-side",
+		"  ` -   : split stacked",
+		"  ` h/j/k/l : move focus",
+		"  ` H/J/K/L : resize 5%",
+		"  ` x   : close pane",
+		"  ` q   : quit cliops",
+		"  ``    : literal ` (placeholder until PTY wiring)",
 		"",
 		"More milestones will wire PTYs, sessions, and widgets.",
 	}
@@ -170,14 +172,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		key := msg.String()
-		if key == "ctrl+c" || key == "q" {
+		if key == "ctrl+c" {
 			return m, tea.Quit
 		}
 
 		if m.waitingPrefix {
 			m.waitingPrefix = false
-			m.handlePrefixKey(key)
-			return m, nil
+			cmd := m.handlePrefixKey(key)
+			return m, cmd
 		}
 
 		if key == "`" {
@@ -231,7 +233,7 @@ func (m *model) renderStatus() string {
 	return m.theme.status.Render(strings.Join(segments, "  "))
 }
 
-func (m *model) handlePrefixKey(key string) {
+func (m *model) handlePrefixKey(key string) tea.Cmd {
 	switch key {
 	case "|":
 		m.splitFocused(orientHorizontal)
@@ -243,7 +245,12 @@ func (m *model) handlePrefixKey(key string) {
 		m.resizeFocused(key)
 	case "x":
 		m.killFocused()
+	case "q":
+		return tea.Quit
+	case "`":
+		// literal leader passthrough no-op for now
 	}
+	return nil
 }
 
 func (m *model) focusedPane() *pane {
