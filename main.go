@@ -58,45 +58,44 @@ type theme struct {
 }
 
 func defaultTheme() theme {
-	blockBorder := lipgloss.Border{
-		Top:         "▀",
-		Bottom:      "▄",
-		Left:        "▌",
-		Right:       "▐",
-		TopLeft:     "▛",
-		TopRight:    "▜",
-		BottomLeft:  "▙",
-		BottomRight: "▟",
+	statusBorder := lipgloss.Border{
+		Top:         "═",
+		Bottom:      "",
+		Left:        "",
+		Right:       "",
+		TopLeft:     "╞",
+		TopRight:    "╡",
+		BottomLeft:  "",
+		BottomRight: "",
 	}
 
 	basePane := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#e6fcff")).
-		Background(lipgloss.Color("#02101f")).
-		Border(blockBorder).
-		BorderForeground(lipgloss.Color("#224969")).
+		Foreground(lipgloss.Color("#c6f3ff")).
+		Background(lipgloss.Color("#050c14")).
+		Border(lipgloss.NormalBorder()).
+		BorderForeground(lipgloss.Color("#16344d")).
 		Padding(0, 1)
 
 	return theme{
 		frame: lipgloss.NewStyle().
 			Border(lipgloss.DoubleBorder()).
-			BorderForeground(lipgloss.Color("#5ef0ff")).
-			Background(lipgloss.Color("#010914")).
-			Margin(0, 1).
+			BorderForeground(lipgloss.Color("#4bd3ff")).
+			Background(lipgloss.Color("#00060c")).
 			Padding(0, 1),
 		pane: basePane.Copy(),
 		paneFocus: basePane.Copy().
 			Border(lipgloss.DoubleBorder()).
-			BorderForeground(lipgloss.Color("#7df7d0")),
+			BorderForeground(lipgloss.Color("#9cf277")),
 		status: lipgloss.NewStyle().
-			Background(lipgloss.Color("#0c2440")).
-			Foreground(lipgloss.Color("#9bf0ff")).
-			Border(blockBorder).
-			BorderForeground(lipgloss.Color("#1a4b73")).
+			Background(lipgloss.Color("#040d18")).
+			Foreground(lipgloss.Color("#a6e7ff")).
+			Border(statusBorder).
+			BorderForeground(lipgloss.Color("#1f4d6f")).
 			Padding(0, 1),
 		statusKey: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6df4c2")),
+			Foreground(lipgloss.Color("#7df7d0")),
 		statusValue: lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#f6ff8d")),
+			Foreground(lipgloss.Color("#f0c674")),
 		title: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#7ad7ff")).
 			Bold(true),
@@ -147,19 +146,19 @@ func newPane(id, title string) *pane {
 
 func defaultPaneContent(id string) string {
 	lines := []string{
-		"cliops prototype",
+		"cliops proto console",
 		"pane #" + id,
 		"",
-		"Controls (tmux-inspired, leader is `):",
-		"  ` |   : split side-by-side",
-		"  ` -   : split stacked",
-		"  ` h/j/k/l : move focus",
-		"  ` H/J/K/L : resize 5%",
-		"  ` x   : close pane",
-		"  ` q   : quit cliops",
-		"  ``    : literal ` (placeholder until PTY wiring)",
+		"Controls (leader is `):",
+		"  ` |     split side-by-side",
+		"  ` -     split stacked",
+		"  ` h/j/k/l   move focus",
+		"  ` H/J/K/L   resize 5%",
+		"  ` x     close pane",
+		"  ` q     quit cliops",
+		"  ``      literal ` (placeholder until PTY wiring)",
 		"",
-		"More milestones will wire PTYs, sessions, and widgets.",
+		"Next: PTY wiring, sessions/windows, widgets.",
 	}
 	return strings.Join(lines, "\n")
 }
@@ -203,18 +202,18 @@ func (m *model) View() string {
 		return "booting retro-future shell..."
 	}
 
-	bodyWidth, bodyHeight := m.bodySize()
+	bodyWidth, bodyHeight, _ := m.bodySize()
 	if bodyWidth <= 0 || bodyHeight <= 0 {
 		return "waiting for space..."
 	}
 
 	mainView := renderNode(m.root, m.layout, m.focusedPaneID, m.theme)
-	status := m.renderStatus()
+	status := m.statusView(bodyWidth)
 	body := lipgloss.JoinVertical(lipgloss.Left, mainView, status)
 	return m.theme.frame.Render(body)
 }
 
-func (m *model) renderStatus() string {
+func (m *model) statusView(width int) string {
 	mode := "browse"
 	if m.waitingPrefix {
 		mode = "prefix"
@@ -226,7 +225,11 @@ func (m *model) renderStatus() string {
 		m.theme.statusKey.Render("pane") + ":" + m.theme.statusValue.Render(m.focusedPaneID),
 		m.theme.statusKey.Render("mode") + ":" + m.theme.statusValue.Render(mode),
 	}
-	return m.theme.status.Render(strings.Join(segments, "  "))
+	style := m.theme.status
+	if width > 0 {
+		style = style.Width(width)
+	}
+	return style.Render(strings.Join(segments, "  "))
 }
 
 func (m *model) handlePrefixKey(key string) tea.Cmd {
@@ -383,7 +386,7 @@ func (m *model) reflow() {
 	if !m.ready {
 		return
 	}
-	bodyW, bodyH := m.bodySize()
+	bodyW, bodyH, _ := m.bodySize()
 	if bodyW < 1 || bodyH < 1 {
 		return
 	}
@@ -392,17 +395,22 @@ func (m *model) reflow() {
 	m.layout = layout
 
 	panes := collectPanes(m.root)
+	frameW, frameH := m.maxPaneFrame()
 	for _, p := range panes {
 		if dims, ok := layout[p.id]; ok {
-			p.viewport.Width = dims.w
-			p.viewport.Height = dims.h
+			p.viewport.Width = maxZero(dims.w - frameW)
+			p.viewport.Height = maxZero(dims.h - frameH)
 		}
 	}
 }
 
-func (m *model) bodySize() (int, int) {
+func (m *model) bodySize() (int, int, int) {
 	frameW, frameH := m.theme.frame.GetFrameSize()
-	statusHeight := 1
+	bodyWidth := m.width - frameW
+	statusHeight := lipgloss.Height(m.statusView(bodyWidth))
+	if statusHeight < 0 {
+		statusHeight = 0
+	}
 	w := m.width - frameW
 	h := m.height - frameH - statusHeight
 	if w < 0 {
@@ -410,6 +418,18 @@ func (m *model) bodySize() (int, int) {
 	}
 	if h < 0 {
 		h = 0
+	}
+	return w, h, statusHeight
+}
+
+func (m *model) maxPaneFrame() (int, int) {
+	w, h := m.theme.pane.GetFrameSize()
+	w2, h2 := m.theme.paneFocus.GetFrameSize()
+	if w2 > w {
+		w = w2
+	}
+	if h2 > h {
+		h = h2
 	}
 	return w, h
 }
@@ -499,6 +519,13 @@ func layoutNode(n *node, x, y, w, h int, layout map[string]rect) {
 			layoutNode(n.b, x, y+topH, w, botH, layout)
 		}
 	}
+}
+
+func maxZero(v int) int {
+	if v < 0 {
+		return 0
+	}
+	return v
 }
 
 func renderNode(n *node, layout map[string]rect, focusID string, t theme) string {
