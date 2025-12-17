@@ -104,42 +104,112 @@ func defaultTheme() theme {
 }
 
 type model struct {
-	root          *node
-	focusedPaneID string
-	layout        map[string]rect
-	waitingPrefix bool
-	width         int
-	height        int
-	theme         theme
-	ready         bool
-	sessionName   string
-	windowTitle   string
-	paneCounter   int
-	startupCmds   []tea.Cmd
+	sessions       []*session
+	activeSession  int
+	waitingPrefix  bool
+	width          int
+	height         int
+	theme          theme
+	ready          bool
+	paneCounter    int
+	windowCounter  int
+	sessionCounter int
+	paneIndex      map[string]*window
+	startupCmds    []tea.Cmd
+	cfg            Config
 }
 
 func newModel() *model {
 	t := defaultTheme()
-	initialPane, readCmd := newPane("1", "cliops p1")
-	root := &node{
-		kind: kindPane,
-		pane: initialPane,
+	m := &model{
+		theme:          t,
+		paneCounter:    1,
+		windowCounter:  1,
+		sessionCounter: 1,
+		paneIndex:      make(map[string]*window),
+		cfg:            defaultConfig(),
 	}
+
+	w, cmds := m.newWindow("main")
+	sess := &session{
+		id:      "session-1",
+		name:    "session-alpha",
+		windows: []*window{w},
+		active:  0,
+	}
+
+	m.sessions = []*session{sess}
+	m.activeSession = 0
+	m.startupCmds = cmds
+	m.sessionCounter++
+
+	return m
+}
+
+func (m *model) currentSession() *session {
+	if len(m.sessions) == 0 || m.activeSession < 0 || m.activeSession >= len(m.sessions) {
+		return nil
+	}
+	return m.sessions[m.activeSession]
+}
+
+func (m *model) currentWindow() *window {
+	s := m.currentSession()
+	if s == nil || len(s.windows) == 0 || s.active < 0 || s.active >= len(s.windows) {
+		return nil
+	}
+	return s.windows[s.active]
+}
+
+func (m *model) newWindow(title string) (*window, []tea.Cmd) {
+	id := fmt.Sprintf("win-%d", m.windowCounter)
+	m.windowCounter++
+
+	paneID := m.nextPaneID()
+	p, readCmd := newPane(paneID, title+"."+paneID)
+	root := &node{kind: kindPane, pane: p}
+
+	w := &window{
+		id:            id,
+		title:         title,
+		root:          root,
+		layout:        make(map[string]rect),
+		focusedPaneID: p.id,
+		paneCounter:   1,
+	}
+
+	m.registerPane(w, p)
 
 	cmds := []tea.Cmd{}
 	if readCmd != nil {
 		cmds = append(cmds, readCmd)
 	}
+	return w, cmds
+}
 
-	return &model{
-		root:          root,
-		focusedPaneID: initialPane.id,
-		theme:         t,
-		sessionName:   "session-alpha",
-		windowTitle:   "main",
-		paneCounter:   1,
-		startupCmds:   cmds,
+func (m *model) newSession() (*session, []tea.Cmd) {
+	id := fmt.Sprintf("session-%d", m.sessionCounter)
+	name := id
+	m.sessionCounter++
+	win, cmds := m.newWindow("main")
+	s := &session{
+		id:      id,
+		name:    name,
+		windows: []*window{win},
+		active:  0,
 	}
+	return s, cmds
+}
+
+func (m *model) registerPane(w *window, p *pane) {
+	if m.paneIndex == nil {
+		m.paneIndex = make(map[string]*window)
+	}
+	m.paneIndex[p.id] = w
+}
+
+func (m *model) unregisterPane(id string) {
+	delete(m.paneIndex, id)
 }
 
 func newPane(id, title string) (*pane, tea.Cmd) {
@@ -164,11 +234,14 @@ func defaultPaneContent(id string) string {
 		"  ` -     split stacked",
 		"  ` h/j/k/l   move focus",
 		"  ` H/J/K/L   resize 5%",
+		"  ` c     new window",
+		"  ` W     close window",
+		"  ` S     new session",
 		"  ` x     close pane",
 		"  ` q     quit cliops",
 		"  ``      literal ` (pass through)",
 		"",
-		"Shell is live; next: sessions/windows, widgets.",
+		"Shell is live; next: window/session switching and widgets.",
 	}
 	return strings.Join(lines, "\n")
 }
@@ -247,7 +320,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
-		if key == "`" {
+		if key == m.cfg.Leader {
 			m.waitingPrefix = true
 			return m, nil
 		}
@@ -287,7 +360,12 @@ func (m *model) View() string {
 		return "waiting for space..."
 	}
 
-	mainView := renderNode(m.root, m.layout, m.focusedPaneID, m.theme)
+	w := m.currentWindow()
+	if w == nil {
+		return "no window"
+	}
+
+	mainView := renderNode(w.root, w.layout, w.focusedPaneID, m.theme)
 	status := m.statusView(bodyWidth)
 	body := lipgloss.JoinVertical(lipgloss.Left, mainView, status)
 	return m.theme.frame.Render(body)
@@ -299,10 +377,23 @@ func (m *model) statusView(width int) string {
 		mode = "prefix"
 	}
 
+	s := m.currentSession()
+	w := m.currentWindow()
+	sessionName := ""
+	windowTitle := ""
+	focusedPane := ""
+	if s != nil {
+		sessionName = s.name
+	}
+	if w != nil {
+		windowTitle = w.title
+		focusedPane = w.focusedPaneID
+	}
+
 	segments := []string{
-		m.theme.statusKey.Render("session") + ":" + m.theme.statusValue.Render(m.sessionName),
-		m.theme.statusKey.Render("window") + ":" + m.theme.statusValue.Render(m.windowTitle),
-		m.theme.statusKey.Render("pane") + ":" + m.theme.statusValue.Render(m.focusedPaneID),
+		m.theme.statusKey.Render("session") + ":" + m.theme.statusValue.Render(sessionName),
+		m.theme.statusKey.Render("window") + ":" + m.theme.statusValue.Render(windowTitle),
+		m.theme.statusKey.Render("pane") + ":" + m.theme.statusValue.Render(focusedPane),
 		m.theme.statusKey.Render("mode") + ":" + m.theme.statusValue.Render(mode),
 	}
 	style := m.theme.status
@@ -316,6 +407,12 @@ func (m *model) handlePrefixKey(key string) tea.Cmd {
 		return m.splitFocused(orientHorizontal)
 	case "-":
 		return m.splitFocused(orientVertical)
+	case "c":
+		return m.createWindow()
+	case "W":
+		m.killWindow()
+	case "S":
+		return m.createSession()
 	case "h", "j", "k", "l":
 		m.moveFocus(key)
 	case "H", "J", "K", "L":
@@ -331,11 +428,19 @@ func (m *model) handlePrefixKey(key string) tea.Cmd {
 }
 
 func (m *model) focusedPane() *pane {
-	return m.getPane(m.focusedPaneID)
+	w := m.currentWindow()
+	if w == nil {
+		return nil
+	}
+	return m.getPane(w.focusedPaneID)
 }
 
 func (m *model) getPane(id string) *pane {
-	target := findNode(m.root, id)
+	w := m.paneIndex[id]
+	if w == nil {
+		return nil
+	}
+	target := findNode(w.root, id)
 	if target == nil || target.kind != kindPane {
 		return nil
 	}
@@ -347,8 +452,56 @@ func (m *model) nextPaneID() string {
 	return strconv.Itoa(m.paneCounter)
 }
 
+func (m *model) createWindow() tea.Cmd {
+	s := m.currentSession()
+	if s == nil {
+		return nil
+	}
+	title := fmt.Sprintf("win-%d", m.windowCounter)
+	w, cmds := m.newWindow(title)
+	s.windows = append(s.windows, w)
+	s.active = len(s.windows) - 1
+	m.reflow()
+	return tea.Batch(cmds...)
+}
+
+func (m *model) killWindow() {
+	s := m.currentSession()
+	if s == nil || len(s.windows) <= 1 {
+		return
+	}
+	w := m.currentWindow()
+	if w == nil {
+		return
+	}
+	for _, p := range collectPanes(w.root) {
+		p.close()
+		m.unregisterPane(p.id)
+	}
+	// remove window
+	idx := s.active
+	s.windows = append(s.windows[:idx], s.windows[idx+1:]...)
+	if idx >= len(s.windows) {
+		idx = len(s.windows) - 1
+	}
+	s.active = idx
+	m.reflow()
+}
+
+func (m *model) createSession() tea.Cmd {
+	s, cmds := m.newSession()
+	m.sessions = append(m.sessions, s)
+	m.activeSession = len(m.sessions) - 1
+	m.reflow()
+	return tea.Batch(cmds...)
+}
+
 func (m *model) splitFocused(o orientation) tea.Cmd {
-	target := findNode(m.root, m.focusedPaneID)
+	w := m.currentWindow()
+	if w == nil {
+		return nil
+	}
+	target := findNode(w.root, w.focusedPaneID)
 	if target == nil || target.kind != kindPane {
 		return nil
 	}
@@ -363,13 +516,18 @@ func (m *model) splitFocused(o orientation) tea.Cmd {
 	target.a = &node{kind: kindPane, pane: existingPane}
 	target.b = &node{kind: kindPane, pane: newPane}
 
-	m.focusedPaneID = newPane.id
+	w.focusedPaneID = newPane.id
+	m.registerPane(w, newPane)
 	m.reflow()
 	return readCmd
 }
 
 func (m *model) killFocused() {
-	path, found := findPath(m.root, m.focusedPaneID, nil)
+	w := m.currentWindow()
+	if w == nil {
+		return
+	}
+	path, found := findPath(w.root, w.focusedPaneID, nil)
 	if !found || len(path) == 1 {
 		return // do not delete the last pane
 	}
@@ -377,6 +535,7 @@ func (m *model) killFocused() {
 	target := path[len(path)-1]
 	if target.kind == kindPane && target.pane != nil {
 		target.pane.close()
+		m.unregisterPane(target.pane.id)
 	}
 	parent := path[len(path)-2]
 
@@ -390,11 +549,11 @@ func (m *model) killFocused() {
 	*parent = *sibling
 
 	if parent.kind == kindPane && parent.pane != nil {
-		m.focusedPaneID = parent.pane.id
+		w.focusedPaneID = parent.pane.id
 	} else {
 		// find any pane to focus
-		if panes := collectPanes(m.root); len(panes) > 0 {
-			m.focusedPaneID = panes[0].id
+		if panes := collectPanes(w.root); len(panes) > 0 {
+			w.focusedPaneID = panes[0].id
 		}
 	}
 	m.reflow()
@@ -418,14 +577,15 @@ func (m *model) sendLiteralLeader() {
 	if p == nil || p.ptmx == nil {
 		return
 	}
-	_, _ = p.ptmx.Write([]byte("`"))
+	_, _ = p.ptmx.Write([]byte(m.cfg.Leader))
 }
 
 func (m *model) moveFocus(dir string) {
-	if m.layout == nil {
+	w := m.currentWindow()
+	if w == nil || w.layout == nil {
 		return
 	}
-	currentRect, ok := m.layout[m.focusedPaneID]
+	currentRect, ok := w.layout[w.focusedPaneID]
 	if !ok {
 		return
 	}
@@ -433,8 +593,8 @@ func (m *model) moveFocus(dir string) {
 	var bestID string
 	bestDistance := math.MaxFloat64
 
-	for id, r := range m.layout {
-		if id == m.focusedPaneID {
+	for id, r := range w.layout {
+		if id == w.focusedPaneID {
 			continue
 		}
 		if !isCandidate(dir, currentRect, r) {
@@ -450,12 +610,16 @@ func (m *model) moveFocus(dir string) {
 	}
 
 	if bestID != "" {
-		m.focusedPaneID = bestID
+		w.focusedPaneID = bestID
 	}
 }
 
 func (m *model) resizeFocused(dir string) {
-	path, found := findPath(m.root, m.focusedPaneID, nil)
+	w := m.currentWindow()
+	if w == nil {
+		return
+	}
+	path, found := findPath(w.root, w.focusedPaneID, nil)
 	if !found {
 		return
 	}
@@ -493,19 +657,23 @@ func (m *model) reflow() {
 	if !m.ready {
 		return
 	}
+	w := m.currentWindow()
+	if w == nil {
+		return
+	}
 	bodyW, bodyH, _ := m.bodySize()
 	if bodyW < 1 || bodyH < 1 {
 		return
 	}
 	layout := make(map[string]rect)
-	layoutNode(m.root, 0, 0, bodyW, bodyH, layout)
-	m.layout = layout
+	layoutNode(w.root, 0, 0, bodyW, bodyH, layout)
+	w.layout = layout
 
-	panes := collectPanes(m.root)
+	panes := collectPanes(w.root)
 	for _, p := range panes {
 		if dims, ok := layout[p.id]; ok {
 			style := m.theme.pane
-			if p.id == m.focusedPaneID {
+			if p.id == w.focusedPaneID {
 				style = m.theme.paneFocus
 			}
 			frameW, frameH := style.GetFrameSize()
@@ -647,6 +815,14 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 		return []byte("\x1b[C")
 	case tea.KeyLeft:
 		return []byte("\x1b[D")
+	case tea.KeyPgUp:
+		return []byte("\x1b[5~")
+	case tea.KeyPgDown:
+		return []byte("\x1b[6~")
+	case tea.KeyHome:
+		return []byte("\x1b[H")
+	case tea.KeyEnd:
+		return []byte("\x1b[F")
 	default:
 		return nil
 	}

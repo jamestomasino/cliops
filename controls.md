@@ -5,6 +5,7 @@ Leader
 
 Session
 - Prefix + S: new session.
+- (Session switch/keybinds TBD; current behavior focuses the new session.)
 
 Windows
 - Prefix + c: new window (start in current pane path if applicable).
@@ -19,6 +20,7 @@ Panes
 - Resize: Prefix + H/J/K/L to resize Left/Down/Up/Right by step (tmux uses 5).
 - Copy mode: Prefix + Enter (for future scrollback/copy features).
 - Quit cliops: Prefix + q.
+- Literal backtick: Prefix + ` (double tap leader).
 
 Buffers (optional later)
 - Prefix + b: list buffers.
