@@ -3,12 +3,15 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/creack/pty"
 )
 
 type orientation int
@@ -36,6 +39,20 @@ type pane struct {
 	id       string
 	title    string
 	viewport viewport.Model
+	content  string
+	cmd      *exec.Cmd
+	ptmx     *os.File
+	closed   bool
+}
+
+type paneOutputMsg struct {
+	id   string
+	data string
+}
+
+type paneClosedMsg struct {
+	id  string
+	err error
 }
 
 type node struct {
@@ -98,14 +115,20 @@ type model struct {
 	sessionName   string
 	windowTitle   string
 	paneCounter   int
+	startupCmds   []tea.Cmd
 }
 
 func newModel() *model {
 	t := defaultTheme()
-	initialPane := newPane("1", "cliops p1")
+	initialPane, readCmd := newPane("1", "cliops p1")
 	root := &node{
 		kind: kindPane,
 		pane: initialPane,
+	}
+
+	cmds := []tea.Cmd{}
+	if readCmd != nil {
+		cmds = append(cmds, readCmd)
 	}
 
 	return &model{
@@ -115,17 +138,20 @@ func newModel() *model {
 		sessionName:   "session-alpha",
 		windowTitle:   "main",
 		paneCounter:   1,
+		startupCmds:   cmds,
 	}
 }
 
-func newPane(id, title string) *pane {
+func newPane(id, title string) (*pane, tea.Cmd) {
 	vp := viewport.New(0, 0)
-	vp.SetContent(defaultPaneContent(id))
-	return &pane{
+	p := &pane{
 		id:       id,
 		title:    title,
 		viewport: vp,
 	}
+	p.setContent(defaultPaneContent(id))
+	readCmd := p.launchShell()
+	return p, readCmd
 }
 
 func defaultPaneContent(id string) string {
@@ -140,15 +166,75 @@ func defaultPaneContent(id string) string {
 		"  ` H/J/K/L   resize 5%",
 		"  ` x     close pane",
 		"  ` q     quit cliops",
-		"  ``      literal ` (placeholder until PTY wiring)",
+		"  ``      literal ` (pass through)",
 		"",
-		"Next: PTY wiring, sessions/windows, widgets.",
+		"Shell is live; next: sessions/windows, widgets.",
 	}
 	return strings.Join(lines, "\n")
 }
 
+func (p *pane) setContent(text string) {
+	p.content = text
+	p.viewport.SetContent(text)
+}
+
+func (p *pane) append(text string) {
+	p.content += text
+	p.viewport.SetContent(p.content)
+}
+
+func (p *pane) launchShell() tea.Cmd {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	cmd := exec.Command(shell)
+	ptmx, err := pty.Start(cmd)
+	if err != nil {
+		p.setContent("failed to start shell: " + err.Error())
+		return nil
+	}
+	p.cmd = cmd
+	p.ptmx = ptmx
+	return readPaneOutput(p)
+}
+
+func (p *pane) resizePTY(cols, rows int) {
+	if p.ptmx == nil || cols < 1 || rows < 1 {
+		return
+	}
+	_ = pty.Setsize(p.ptmx, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+}
+
+func (p *pane) close() {
+	if p.ptmx != nil {
+		_ = p.ptmx.Close()
+	}
+	if p.cmd != nil && p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+		_, _ = p.cmd.Process.Wait()
+	}
+	p.closed = true
+}
+
+func readPaneOutput(p *pane) tea.Cmd {
+	if p == nil || p.ptmx == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		buf := make([]byte, 4096)
+		n, err := p.ptmx.Read(buf)
+		if n > 0 {
+			return paneOutputMsg{id: p.id, data: string(buf[:n])}
+		}
+		return paneClosedMsg{id: p.id, err: err}
+	}
+}
+
 func (m *model) Init() tea.Cmd {
-	return tea.EnterAltScreen
+	cmds := []tea.Cmd{tea.EnterAltScreen}
+	cmds = append(cmds, m.startupCmds...)
+	return tea.Batch(cmds...)
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -165,17 +251,27 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.waitingPrefix = true
 			return m, nil
 		}
+		if m.sendKeyToPane(msg) {
+			return m, nil
+		}
 	case tea.WindowSizeMsg:
 		m.ready = true
 		m.width = msg.Width
 		m.height = msg.Height
 		m.reflow()
-	}
-
-	if p := m.focusedPane(); p != nil {
-		var cmd tea.Cmd
-		p.viewport, cmd = p.viewport.Update(msg)
-		return m, cmd
+	case paneOutputMsg:
+		if p := m.getPane(msg.id); p != nil {
+			p.append(msg.data)
+			return m, readPaneOutput(p)
+		}
+	case paneClosedMsg:
+		if p := m.getPane(msg.id); p != nil && !p.closed {
+			p.closed = true
+			p.append("\n[process exited]")
+			if msg.err != nil && msg.err != os.ErrClosed {
+				p.append("\n" + msg.err.Error())
+			}
+		}
 	}
 
 	return m, nil
@@ -217,9 +313,9 @@ func (m *model) statusView(width int) string {
 func (m *model) handlePrefixKey(key string) tea.Cmd {
 	switch key {
 	case "|":
-		m.splitFocused(orientHorizontal)
+		return m.splitFocused(orientHorizontal)
 	case "-":
-		m.splitFocused(orientVertical)
+		return m.splitFocused(orientVertical)
 	case "h", "j", "k", "l":
 		m.moveFocus(key)
 	case "H", "J", "K", "L":
@@ -235,7 +331,11 @@ func (m *model) handlePrefixKey(key string) tea.Cmd {
 }
 
 func (m *model) focusedPane() *pane {
-	target := findNode(m.root, m.focusedPaneID)
+	return m.getPane(m.focusedPaneID)
+}
+
+func (m *model) getPane(id string) *pane {
+	target := findNode(m.root, id)
 	if target == nil || target.kind != kindPane {
 		return nil
 	}
@@ -247,14 +347,14 @@ func (m *model) nextPaneID() string {
 	return strconv.Itoa(m.paneCounter)
 }
 
-func (m *model) splitFocused(o orientation) {
+func (m *model) splitFocused(o orientation) tea.Cmd {
 	target := findNode(m.root, m.focusedPaneID)
 	if target == nil || target.kind != kindPane {
-		return
+		return nil
 	}
 
 	existingPane := target.pane
-	newPane := newPane(m.nextPaneID(), "cliops p"+target.pane.id)
+	newPane, readCmd := newPane(m.nextPaneID(), "cliops p"+target.pane.id)
 
 	target.kind = kindSplit
 	target.pane = nil
@@ -265,6 +365,7 @@ func (m *model) splitFocused(o orientation) {
 
 	m.focusedPaneID = newPane.id
 	m.reflow()
+	return readCmd
 }
 
 func (m *model) killFocused() {
@@ -274,6 +375,9 @@ func (m *model) killFocused() {
 	}
 
 	target := path[len(path)-1]
+	if target.kind == kindPane && target.pane != nil {
+		target.pane.close()
+	}
 	parent := path[len(path)-2]
 
 	var sibling *node
@@ -294,6 +398,19 @@ func (m *model) killFocused() {
 		}
 	}
 	m.reflow()
+}
+
+func (m *model) sendKeyToPane(msg tea.KeyMsg) bool {
+	p := m.focusedPane()
+	if p == nil || p.ptmx == nil {
+		return false
+	}
+	data := keyToBytes(msg)
+	if len(data) == 0 {
+		return false
+	}
+	_, _ = p.ptmx.Write(data)
+	return true
 }
 
 func (m *model) moveFocus(dir string) {
@@ -384,8 +501,11 @@ func (m *model) reflow() {
 				style = m.theme.paneFocus
 			}
 			frameW, frameH := style.GetFrameSize()
-			p.viewport.Width = maxZero(dims.w - frameW)
-			p.viewport.Height = maxZero(dims.h - frameH)
+			contentW := maxZero(dims.w - frameW)
+			contentH := maxZero(dims.h - frameH)
+			p.viewport.Width = contentW
+			p.viewport.Height = contentH
+			p.resizePTY(contentW, contentH)
 		}
 	}
 }
@@ -489,6 +609,38 @@ func layoutNode(n *node, x, y, w, h int, layout map[string]rect) {
 			layoutNode(n.a, x, y, w, topH, layout)
 			layoutNode(n.b, x, y+topH, w, botH, layout)
 		}
+	}
+}
+
+func keyToBytes(msg tea.KeyMsg) []byte {
+	if len(msg.Runes) > 0 {
+		return []byte(string(msg.Runes))
+	}
+	switch msg.Type {
+	case tea.KeySpace:
+		return []byte(" ")
+	case tea.KeyEnter:
+		return []byte("\r")
+	case tea.KeyTab:
+		return []byte("\t")
+	case tea.KeyBackspace:
+		return []byte{0x7f}
+	case tea.KeyCtrlC:
+		return []byte{0x03}
+	case tea.KeyCtrlD:
+		return []byte{0x04}
+	case tea.KeyCtrlZ:
+		return []byte{0x1a}
+	case tea.KeyUp:
+		return []byte("\x1b[A")
+	case tea.KeyDown:
+		return []byte("\x1b[B")
+	case tea.KeyRight:
+		return []byte("\x1b[C")
+	case tea.KeyLeft:
+		return []byte("\x1b[D")
+	default:
+		return nil
 	}
 }
 
