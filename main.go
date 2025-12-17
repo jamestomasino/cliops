@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
+	"github.com/hinshun/vt10x"
 )
 
 type orientation int
@@ -47,6 +48,7 @@ type pane struct {
 	closed   bool
 	width    int
 	height   int
+	term     vt10x.Terminal
 }
 
 type paneOutputMsg struct {
@@ -259,11 +261,7 @@ func (p *pane) setContent(text string) {
 }
 
 func (p *pane) append(text string) {
-	clean := p.sanitize(text)
-	if clean == "" {
-		return
-	}
-	p.content += clean
+	p.content += text
 	p.applyContent()
 }
 
@@ -274,7 +272,10 @@ func (p *pane) applyContent() {
 	if p.height > 0 {
 		p.viewport.Height = p.height
 	}
-	if p.width > 0 {
+
+	if p.term != nil {
+		p.viewport.SetContent(p.renderTerminal())
+	} else if p.width > 0 {
 		p.viewport.SetContent(ansi.Wrap(p.content, p.width, ""))
 	} else {
 		p.viewport.SetContent(p.content)
@@ -295,6 +296,10 @@ func (p *pane) launchShell() tea.Cmd {
 	}
 	p.cmd = cmd
 	p.ptmx = ptmx
+	p.term = vt10x.New(vt10x.WithWriter(ptmx))
+	if p.width > 0 && p.height > 0 {
+		p.term.Resize(p.width, p.height)
+	}
 	return readPaneOutput(p)
 }
 
@@ -302,7 +307,13 @@ func (p *pane) resizePTY(cols, rows int) {
 	if p.ptmx == nil || cols < 1 || rows < 1 {
 		return
 	}
+	p.width = cols
+	p.height = rows
 	_ = pty.Setsize(p.ptmx, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	if p.term != nil {
+		p.term.Resize(cols, rows)
+		p.viewport.SetContent(p.renderTerminal())
+	}
 }
 
 func (p *pane) close() {
@@ -316,22 +327,22 @@ func (p *pane) close() {
 	p.closed = true
 }
 
-var csiPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-
-func (p *pane) sanitize(s string) string {
-	// Handle clear screen (CSI 2J) by resetting content.
-	if strings.Contains(s, "\x1b[2J") {
-		p.content = ""
-		p.viewport.SetContent(p.content)
+func (p *pane) renderTerminal() string {
+	if p.term == nil {
+		return p.content
 	}
-	return csiPattern.ReplaceAllStringFunc(s, func(seq string) string {
-		if strings.HasSuffix(seq, "m") {
-			return seq // keep SGR color/style
-		}
-		// drop cursor movement/clear
-		return ""
-	})
+	view := p.term.String()
+	if p.height <= 0 {
+		return view
+	}
+	lines := strings.Split(view, "\n")
+	if len(lines) > p.height {
+		lines = lines[len(lines)-p.height:]
+	}
+	return strings.Join(lines, "\n")
 }
+
+var csiPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 
 func readPaneOutput(p *pane) tea.Cmd {
 	if p == nil || p.ptmx == nil {
@@ -341,6 +352,10 @@ func readPaneOutput(p *pane) tea.Cmd {
 		buf := make([]byte, 4096)
 		n, err := p.ptmx.Read(buf)
 		if n > 0 {
+			if p.term != nil {
+				_, _ = p.term.Write(buf[:n])
+				return paneOutputMsg{id: p.id, data: ""}
+			}
 			return paneOutputMsg{id: p.id, data: string(buf[:n])}
 		}
 		return paneClosedMsg{id: p.id, err: err}
@@ -379,7 +394,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reflow()
 	case paneOutputMsg:
 		if p := m.getPane(msg.id); p != nil {
-			p.append(msg.data)
+			p.applyContent()
 			return m, readPaneOutput(p)
 		}
 	case paneClosedMsg:
