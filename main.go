@@ -172,10 +172,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		key := msg.String()
-		if key == "ctrl+c" {
-			return m, tea.Quit
-		}
-
 		if m.waitingPrefix {
 			m.waitingPrefix = false
 			cmd := m.handlePrefixKey(key)
